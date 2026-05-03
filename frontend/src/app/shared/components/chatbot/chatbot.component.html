@@ -1,0 +1,180 @@
+@if (environment.aiEnabled) {
+  <!-- Floating Toggle Button -->
+  <button class="chat-toggle" (click)="toggleOpen()" [class.has-messages]="aiChat.messages().length > 0">
+    @if (open()) {
+      <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path d="M18 6 6 18M6 6l12 12"/>
+      </svg>
+    } @else {
+      <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+      </svg>
+      @if (aiChat.messages().length > 0) {
+        <span class="unread-dot"></span>
+      }
+    }
+  </button>
+
+  <!-- Chat Panel -->
+  @if (open()) {
+    <div class="chat-panel">
+      <!-- Header -->
+      <div class="chat-header">
+        <div class="chat-avatar">AI</div>
+        <div>
+          <div class="chat-name">ShopAI Asistan</div>
+          <div class="chat-status">
+            <span class="status-dot" [class.typing]="aiChat.isTyping()"></span>
+            {{ aiChat.isTyping() ? 'Yazıyor...' : 'Aktif' }}
+          </div>
+        </div>
+        <div style="margin-left:auto;display:flex;gap:4px">
+          <button class="chat-action-btn" (click)="reportBug()" title="Beklenmeyen Durum Bildir">🐞</button>
+          <button class="chat-action-btn" (click)="clearChat()" title="Sohbeti Temizle">🗑️</button>
+          <button class="chat-action-btn" (click)="open.set(false)">✕</button>
+        </div>
+      </div>
+
+      <!-- Messages -->
+      <div class="chat-messages" #msgContainer>
+          @if (aiChat.messages().length === 0) {
+            <div class="welcome-msg">
+              <div class="welcome-icon">🤖</div>
+              <div class="welcome-text">
+                <strong>Merhaba!</strong> Size nasıl yardımcı olabilirim?
+              </div>
+            <div class="quick-actions">
+              @for (q of quickQuestions; track q) {
+                <button class="quick-btn" (click)="sendQuick(q)">{{ q }}</button>
+              }
+            </div>
+          </div>
+          }
+
+          @for (msg of aiChat.messages(); track msg.id) {
+          <div class="msg" [class.user]="msg.role === 'user'" [class.bot]="msg.role === 'assistant'">
+            @if (msg.role === 'assistant') {
+              <div class="bot-avatar">AI</div>
+            }
+            <div class="msg-content-wrapper">
+              <div class="msg-bubble markdown-body" [class.injection-warn]="msg.isInjectionDetected">
+                @if (msg.isInjectionDetected) {
+                  <div class="warn-badge">⚠️ Güvenlik uyarısı</div>
+                }
+                <div [innerHTML]="msg.content | markdown"></div>
+              </div>
+              @if (msg.actionType === 'PRODUCT_LIST' && getTop3Products(msg.actionData).length > 0) {
+                <div class="chat-products">
+                  @for (prod of getTop3Products(msg.actionData); track prod.id) {
+                    <div class="chat-product-card" (click)="goToProductDetail(prod.slug); open.set(false)">
+                      <img [src]="prod.primaryImageUrl || 'assets/images/placeholder.png'" [alt]="prod.name" class="cp-img">
+                      <div class="cp-info">
+                        <div class="cp-name">{{ prod.name }}</div>
+                        <div class="cp-price">{{ prod.discountedPrice || prod.price | currencyFormat }}</div>
+                      </div>
+                    </div>
+                  }
+                  @if (hasMoreProducts(msg.actionData)) {
+                    <button class="cp-show-all-btn" (click)="showAllProducts(msg.actionData)">
+                      <i class="bi bi-grid-3x3-gap"></i>
+                      Tümünü Göster
+                    </button>
+                  }
+                </div>
+              }
+              
+              @if (msg.actionType === 'ORDER_INFO' && msg.actionData?.order?.items?.length > 0) {
+                <div class="chat-products">
+                  @for (item of msg.actionData.order.items; track item.id) {
+                    <div class="chat-product-card" style="cursor: default">
+                      <img [src]="item.primaryImageUrl || 'assets/images/placeholder.png'" [alt]="item.productName" class="cp-img">
+                      <div class="cp-info">
+                        <div class="cp-name">{{ item.productName }}</div>
+                        <div class="cp-price">{{ item.unitPrice | currencyFormat }} ({{ item.quantity }} Adet)</div>
+                      </div>
+                    </div>
+                  }
+                </div>
+              }
+              
+              @if (msg.actionType === 'APPROVAL_REQUIRED' && msg.actionData?.approvalToken) {
+                <app-agent-approval-card 
+                  [approvalToken]="msg.actionData.approvalToken"
+                  (actionCompleted)="onApprovalCompleted(msg.id, $event)">
+                </app-agent-approval-card>
+              }
+
+              @if (msg.actionType === 'STEP_PROGRESS' && msg.actionData?.transactionId) {
+                <app-agent-progress 
+                  [transactionId]="msg.actionData.transactionId"
+                  (progressComplete)="onProgressComplete(msg, $event)">
+                </app-agent-progress>
+              }
+
+              @if (msg.actionType === 'ANALYTICS_RESULT') {
+                <div class="analytics-modern mt-2" [attr.data-rendered]="onAnalyticsRendered(msg)">
+                  <div class="a-header" style="font-size: 0.85rem; color: #94a3b8; margin-bottom: 5px;">
+                    <span>📊 {{ msg.actionData?.rowCount || 0 }} Sonuç</span>
+                  </div>
+                  
+                  @if (msg.actionData?.chartConfig) {
+                    <div class="a-chart" style="height: 200px; width: 100%;">
+                      <canvas [id]="'analytics-chart-mini-' + msg.id"></canvas>
+                    </div>
+                  }
+
+                  @if (msg.actionData?.results) {
+                    <div class="a-table">
+                      <app-chat-data-table [data]="msg.actionData.results"></app-chat-data-table>
+                    </div>
+                  }
+                </div>
+              }
+
+              @if (msg['feedbackRequested']) {
+                <div class="feedback-card" style="margin-top: 8px; padding: 12px; background: rgba(255,255,255,0.05); border-radius: 8px; font-size: 0.9em;">
+                  <p style="margin: 0 0 8px 0; font-weight: 500;">Bu işlemden memnun kaldınız mı?</p>
+                  <div class="feedback-actions" style="display: flex; gap: 8px;">
+                    <button class="btn btn-sm btn-outline-success" (click)="submitFeedback(msg, 5)" title="Başarılı">👍</button>
+                    <button class="btn btn-sm btn-outline-danger" (click)="submitFeedback(msg, 1)" title="Geliştirilmeli">👎</button>
+                  </div>
+                </div>
+              }
+              @if (msg['feedbackGiven']) {
+                <div class="feedback-thanks" style="margin-top: 6px; font-size: 0.85em; color: var(--success);"><i class="fas fa-check"></i> Geri bildiriminiz alındı.</div>
+              }
+            </div>
+          </div>
+        }
+
+        @if (aiChat.isTyping()) {
+          <div class="msg bot">
+            <div class="bot-avatar">AI</div>
+            <div class="msg-bubble typing-bubble">
+              <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            </div>
+          </div>
+        }
+
+      </div>
+
+      <!-- Input -->
+      <div class="chat-input-wrap">
+        <input
+          type="text"
+          class="chat-input"
+          [(ngModel)]="inputText"
+          (keydown.enter)="send()"
+          placeholder="Mesaj yazın..."
+          [disabled]="aiChat.isTyping()"
+          maxlength="500"
+        />
+        <button class="send-btn" (click)="send()" [disabled]="!inputText.trim() || aiChat.isTyping()">
+          <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  }
+}
